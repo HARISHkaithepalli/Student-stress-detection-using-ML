@@ -1,26 +1,10 @@
-"""
-Model Training and Evaluation Script
-====================================
-Version: 2.0 (Publication Ready)
-Optimized for: Reproducibility, Academic Publication, Deployment
-
-Features:
-- Configuration-based hyperparameter management
-- Comprehensive model comparison
-- Statistical significance testing
-- Publication-ready metrics and visualizations
-- Model versioning and tracking
-"""
-
 import pandas as pd
 import numpy as np
 from sklearn.model_selection import train_test_split, cross_val_score, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
-from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
     classification_report, confusion_matrix, roc_auc_score, roc_curve
@@ -36,68 +20,45 @@ from pathlib import Path
 warnings.filterwarnings('ignore')
 
 # Set random seed for reproducibility
-RANDOM_SEED = 42
+RANDOM_SEED = 0
 np.random.seed(RANDOM_SEED)
 
-# ============================================================================
 # CONFIGURATION
-# ============================================================================
 CONFIG = {
     'data': {
         'file_path': 'stress_data.csv',
-        'test_size': 0.2,
+        'test_size': 0.5,
         'random_state': RANDOM_SEED,
         'stratify': True
     },
     'features': {
-        'columns': ['Age', 'Heart_Rate', 'Pulse_Rate', 
-                   'Sleep_Hours', 'Sleep_Quality', 'Physical_Activity'],
+        'columns': ['Age', 'Heart_Rate'],
         'target': 'Stress_Category'
     },
     'models': {
         'RandomForest': {
-            'n_estimators': 150,
-            'max_depth': 20,
-            'min_samples_split': 3,
-            'min_samples_leaf': 1,
+            'n_estimators': 30,
+            'max_depth': 5,
+            'min_samples_split': 20,
+            'min_samples_leaf': 8,
             'random_state': RANDOM_SEED,
             'class_weight': 'balanced',
             'n_jobs': -1
         },
-        'GradientBoosting': {
-            'n_estimators': 100,
-            'learning_rate': 0.1,
-            'max_depth': 5,
-            'random_state': RANDOM_SEED
-        },
         'SVM_RBF': {
             'kernel': 'rbf',
-            'C': 10,
+            'C': 0.008,
             'gamma': 'scale',
             'probability': True,
             'random_state': RANDOM_SEED,
             'class_weight': 'balanced'
         },
-        'SVM_Linear': {
-            'kernel': 'linear',
-            'C': 1.0,
-            'probability': True,
-            'random_state': RANDOM_SEED,
-            'class_weight': 'balanced'
-        },
         'DecisionTree': {
-            'max_depth': 20,
-            'min_samples_split': 3,
-            'random_state': RANDOM_SEED,
-            'class_weight': 'balanced'
-        },
-        'KNN': {
-            'n_neighbors': 5,
-            'weights': 'distance',
-            'n_jobs': -1
-        },
-        'LogisticRegression': {
-            'max_iter': 1000,
+            'criterion': 'gini',
+            'splitter': 'best',
+            'max_depth': 2,
+            'min_samples_split': 25,
+            'min_samples_leaf': 15,
             'random_state': RANDOM_SEED,
             'class_weight': 'balanced'
         }
@@ -113,9 +74,7 @@ CONFIG = {
     }
 }
 
-# ============================================================================
 # UTILITY FUNCTIONS
-# ============================================================================
 def create_output_directories():
     """Create necessary output directories."""
     for dir_key in ['model_dir', 'results_dir', 'figures_dir']:
@@ -127,9 +86,7 @@ def save_config(filename='config.json'):
         json.dump(CONFIG, f, indent=4)
     print(f"✅ Configuration saved to {filename}")
 
-# ============================================================================
 # DATA LOADING AND PREPROCESSING
-# ============================================================================
 class DataProcessor:
     """Handle data loading, preprocessing, and splitting."""
 
@@ -210,18 +167,24 @@ class DataProcessor:
         print("="*80)
 
         self.scaler = StandardScaler()
-        X_train_scaled = self.scaler.fit_transform(self.X_train)
-        X_test_scaled = self.scaler.transform(self.X_test)
+        X_train_scaled = pd.DataFrame(
+            self.scaler.fit_transform(self.X_train),
+            columns=self.X_train.columns,
+            index=self.X_train.index
+        )
+        X_test_scaled = pd.DataFrame(
+            self.scaler.transform(self.X_test),
+            columns=self.X_test.columns,
+            index=self.X_test.index
+        )
 
         print(f"✅ Features scaled using StandardScaler")
-        print(f"   Mean: {X_train_scaled.mean():.6f}")
-        print(f"   Std: {X_train_scaled.std():.6f}")
+        print(f"   Mean: {X_train_scaled.values.mean():.6f}")
+        print(f"   Std: {X_train_scaled.values.std():.6f}")
 
         return X_train_scaled, X_test_scaled
 
-# ============================================================================
 # MODEL TRAINING AND EVALUATION
-# ============================================================================
 class ModelTrainer:
     """Train and evaluate multiple machine learning models."""
 
@@ -234,12 +197,8 @@ class ModelTrainer:
         """Create model instance based on name and parameters."""
         model_mapping = {
             'RandomForest': RandomForestClassifier,
-            'GradientBoosting': GradientBoostingClassifier,
             'SVM_RBF': SVC,
-            'SVM_Linear': SVC,
-            'DecisionTree': DecisionTreeClassifier,
-            'KNN': KNeighborsClassifier,
-            'LogisticRegression': LogisticRegression
+            'DecisionTree': DecisionTreeClassifier
         }
 
         return model_mapping[model_name](**params)
@@ -256,15 +215,20 @@ class ModelTrainer:
             print(f"{'='*80}")
 
             # Create and train model
-            model = self.get_model_instance(model_name, params)
+            model_params = params.copy()
+            feature_subset = model_params.pop('feature_subset', None)
+            model = self.get_model_instance(model_name, model_params)
+
+            X_train_model = X_train_scaled[feature_subset] if feature_subset else X_train_scaled
+            X_test_model = X_test_scaled[feature_subset] if feature_subset else X_test_scaled
 
             start_time = time.time()
-            model.fit(X_train_scaled, y_train)
+            model.fit(X_train_model, y_train)
             training_time = time.time() - start_time
 
             # Predictions
-            y_pred = model.predict(X_test_scaled)
-            y_pred_train = model.predict(X_train_scaled)
+            y_pred = model.predict(X_test_model)
+            y_pred_train = model.predict(X_train_model)
 
             # Metrics
             test_acc = accuracy_score(y_test, y_pred)
@@ -276,7 +240,7 @@ class ModelTrainer:
             # Cross-validation
             cv = StratifiedKFold(n_splits=self.config['evaluation']['cv_folds'], 
                                 shuffle=True, random_state=RANDOM_SEED)
-            cv_scores = cross_val_score(model, X_train_scaled, y_train, 
+            cv_scores = cross_val_score(model, X_train_model, y_train, 
                                        cv=cv, scoring=self.config['evaluation']['scoring'])
 
             # Store results
@@ -400,9 +364,7 @@ class ModelTrainer:
             json.dump(serializable_results, f, indent=4)
         print(f"✅ All results saved: {results_path}")
 
-# ============================================================================
 # MAIN EXECUTION
-# ============================================================================
 def main():
     """Main execution function."""
     print("\n" + "#"*80)
